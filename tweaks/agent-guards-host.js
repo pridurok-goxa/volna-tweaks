@@ -417,7 +417,7 @@ export async function evaluate(exec, config, deps) {
 export function denialText(hit) {
   const info = RULE_INFO[hit.rule] ?? { skill: 'ready-gate', misses: '—' };
   const advice = {
-    secrets: 'Пароли, DSN и токены — только из env-файла (`set -a; . <файл>; set +a`), к БД — `psql service=<имя>` (~/.pg_service.conf). .env/deploy.env не выводить: только ключ с маской — `grep -c \'^KEY=\' <файл>` или `sed -n \'s/^\\(KEY\\)=.*/\\1=***/p\' <файл>`.',
+    secrets: 'Чтобы увидеть, какие ключи есть, используй env-keys <файл> (значения скрыты). Пароли, DSN и токены — только из env-файла (`set -a; . <файл>; set +a`), к БД — `psql service=<имя>` (~/.pg_service.conf). .env/deploy.env не выводить: только ключ с маской — `grep -c \'^KEY=\' <файл>` или `sed -n \'s/^\\(KEY\\)=.*/\\1=***/p\' <файл>`.',
     wip: 'Выкатывай только закоммиченный SHA: закоммить в своей ветке и `dev-stand.sh deploy --lane <лейн> --ref <sha>` или чистый worktree.',
     rootWrite: 'Корень репо и main/master — только чтение. Работай в своём worktree: `git worktree add .local/worktrees/<лейн> -b <ветка> origin/master` (или `dev-stand.sh worktree <лейн>`).',
     loop: 'Ты повторяешь один и тот же вызов. Смени подход: прочитай вывод, проверь гипотезу другой командой или опиши блокер руководителю.',
