@@ -198,8 +198,12 @@ function createFakeJobs(options = {}) {
   const graceMs = options.graceMs ?? GRACE_MS;
   /** Задачи по id (владелец — sessionId строкой либо undefined). */
   const jobs = new Map();
-  /** Вызовы kill: {id, caller, reason}. */
+  /** Задачи, которые исчезают сразу после первого list (кейс 6). */
+  const vanishing = new Set();
+  /** Принятые реестром вызовы kill: {id, caller, reason}. */
   const calls = [];
+  /** Все попытки kill, включая отклонённые fence'ом и «исчезнувшую» задачу. */
+  const attempts = [];
   /** Ожидание завершения конкретной задачи после kill. */
   const settledWaiters = new Map();
   /** Задача → промис завершения. */
@@ -236,6 +240,8 @@ function createFakeJobs(options = {}) {
   return {
     /** Все вызовы kill по порядку (spy). */
     calls,
+    /** Все попытки kill, включая отклонённые (spy до fence). */
+    attempts,
     /**
      * Зарегистрировать задачу.
      * @param {object} spec - {id, owner?, status?, pgid?, label?}.
@@ -258,6 +264,16 @@ function createFakeJobs(options = {}) {
     remove(id) {
       jobs.delete(id);
     },
+    /**
+     * Пометить задачу как исчезающую из реестра сразу после первого `list` —
+     * гонка «была в списке, исчезла до kill» (план:18, кейс 6).
+     * @param {string} id - id задачи.
+     * @returns {void}
+     */
+    vanishAfterList(id) {
+      assert.ok(jobs.has(id), `задача ${id} должна существовать`);
+      vanishing.add(id);
+    },
     /** Текущая запись задачи (для проверки в тесте). */
     get(id) {
       const job = jobs.get(id);
@@ -270,7 +286,14 @@ function createFakeJobs(options = {}) {
      * @returns {object[]} проекции задач.
      */
     list(caller) {
-      return [...jobs.values()].filter((job) => job.owner === undefined || job.owner === caller).map(view);
+      const visible = [...jobs.values()].filter((job) => job.owner === undefined || job.owner === caller).map(view);
+      // Кейс 6: задача была в перечислении, но исчезла до kill — реестр ответит
+      // «unknown job», как dsh-jobs-local:566.
+      for (const id of [...vanishing]) {
+        jobs.delete(id);
+        vanishing.delete(id);
+      }
+      return visible;
     },
     /**
      * Остановить задачу: SIGTERM группе, затем SIGKILL после grace.
@@ -281,6 +304,7 @@ function createFakeJobs(options = {}) {
      *   в режиме blocking — нерезолвящийся промис.
      */
     kill(id, caller, reason) {
+      attempts.push({ id, caller, reason });
       const job = withAccess(id, caller);
       calls.push({ id, caller, reason });
       if (failing) throw new Error('реестр недоступен (эмуляция сбоя)');
@@ -455,6 +479,17 @@ async function awaitCancel(ctx, sessionId) {
   const results = fireCancel(ctx, sessionId);
   const settled = Promise.all(results.map((result) => Promise.resolve(result))).catch(() => undefined);
   await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, HANDLER_LIMIT_MS + 500))]);
+}
+
+/**
+ * Доставить конец хода с заданной причиной (для негативного кейса V3).
+ * @param {object} ctx - заглушка контекста.
+ * @param {string} sessionId - идентификатор сессии.
+ * @param {string} kind - значение `reason.kind`.
+ * @returns {unknown[]} результаты обработчиков.
+ */
+function fireTurnEnd(ctx, sessionId, kind) {
+  return ctx.emit(CANCEL_BG_EVENT, { id: sessionId }, { type: CANCEL_BG_TURN_END, seq: 9, data: { turn: 4, reason: { kind } } });
 }
 
 /** Снять подписки плагина после кейса. */
@@ -722,6 +757,85 @@ async function test(name, fn) {
           'все вызовы — с причиной и sessionId сессии',
         );
         assert.equal(await waitGroupDead(group.pgid, 10000), true, 'процессы погашены после повторов');
+      } finally {
+        stopPlugin();
+      }
+    });
+
+    await test('плагин: задача исчезла между list и kill — outcome=gone, без исключения', async () => {
+      const jobs = createFakeJobs();
+      const group = startGroup('sleep 300');
+      jobs.add({ id: 'job-vanished', owner: 's1', pgid: group.pgid });
+      jobs.vanishAfterList('job-vanished');
+      const ctx = createStubCtx({ jobs });
+      plugin.activate(ctx, {});
+      try {
+        await awaitCancel(ctx, 's1');
+        assert.equal(jobs.attempts.length, 1, 'kill пытались вызвать один раз (задача была в list)');
+        assert.equal(jobs.attempts[0].id, 'job-vanished', 'kill по исчезнувшей задаче');
+        assert.equal(jobs.calls.length, 0, 'реестр отклонил kill: задача уже исчезла (unknown job)');
+        const entries = journalByRule(CANCEL_BG_RULE).filter((entry) => entry.jobId === 'job-vanished');
+        assert.equal(entries.length, 1, 'в журнале одна строка по задаче');
+        assert.equal(entries[0].outcome, 'gone', 'outcome=gone (реестр ответил unknown job)');
+        assert.equal(entries[0].sessionId, 's1', 'sessionId в строке');
+      } finally {
+        stopPlugin();
+      }
+    });
+
+    await test('плагин: повторная отмена по погашенной задаче — ровно одна запись журнала', async () => {
+      const jobs = createFakeJobs();
+      const group = startGroup('sleep 300');
+      jobs.add({ id: 'job-count', owner: 's1', pgid: group.pgid });
+      const ctx = createStubCtx({ jobs });
+      plugin.activate(ctx, {});
+      try {
+        await awaitCancel(ctx, 's1');
+        assert.equal(await waitGroupDead(group.pgid, 10000), true, 'задача погашена первой отменой');
+        await awaitCancel(ctx, 's1');
+        const entries = journalByRule(CANCEL_BG_RULE).filter((entry) => entry.jobId === 'job-count');
+        assert.equal(entries.length, 1, `записей по задаче после двух отмен: ${entries.length} (ожидалась 1)`);
+        assert.equal(jobs.calls.length, 1, `вызовов kill по задаче: ${jobs.calls.length} (ожидался 1)`);
+      } finally {
+        stopPlugin();
+      }
+    });
+
+    await test('плагин: конец хода не по отмене (reason.kind !== aborted) не гасит задачи', async () => {
+      const jobs = createFakeJobs();
+      const group = startGroup('sleep 300');
+      jobs.add({ id: 'job-normal-end', owner: 's1', pgid: group.pgid });
+      const ctx = createStubCtx({ jobs });
+      plugin.activate(ctx, {});
+      try {
+        await Promise.all(fireTurnEnd(ctx, 's1', 'completed').map((result) => Promise.resolve(result))).catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        assert.deepEqual(jobs.calls, [], 'kill не вызван при обычном завершении хода');
+        assert.equal(alive(group.pgid), true, 'процессы задачи живы');
+      } finally {
+        stopPlugin();
+      }
+    });
+
+    await test('плагин: при agentGuards=false отмена не гасит задачи и не пишет журнал', async () => {
+      const jobs = createFakeJobs();
+      const group = startGroup('sleep 300');
+      jobs.add({ id: 'job-flag-off', owner: 's1', pgid: group.pgid });
+      const ctx = createStubCtx({ jobs });
+      // Журнал один на весь прогон: сравниваем с меткой до активации.
+      const marks = journalByRule(CANCEL_BG_RULE).length;
+      plugin.activate(ctx, { agentGuards: false });
+      try {
+        await awaitCancel(ctx, 's1');
+        assert.deepEqual(jobs.calls, [], 'kill не вызван при выключенном флаге agentGuards');
+        assert.equal(alive(group.pgid), true, 'процессы задачи живы');
+        const added = journalByRule(CANCEL_BG_RULE).slice(marks);
+        assert.deepEqual(added, [], 'при agentGuards=false новых строк cancel-bg нет');
+        assert.equal(
+          journalByRule(CANCEL_BG_RULE).filter((entry) => entry.jobId === 'job-flag-off').length,
+          0,
+          'по задаче выключенного твика записей нет',
+        );
       } finally {
         stopPlugin();
       }
