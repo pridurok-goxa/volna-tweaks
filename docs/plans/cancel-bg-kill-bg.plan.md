@@ -118,25 +118,24 @@ ID / что / зона записи / AC (артефакт/проверка/ож
 | 2026-12-01 17:35 MSK | finding | rev2: backend-lead 12 (0bl/7maj/5min), qa-sr 8 (0bl/6maj/2min); 13 maj → rev3 |
 | 2026-12-01 17:36 MSK | decision | kill scope = все незавершённые bash-задачи сессии (задание Игоря); кейс (7) |
 | 2026-12-01 17:37 MSK | audit | rev3 50c1c89…: majors закрыты (батч); diff-аудит rev3 у неавторов |
-| 2026-12-01 17:39 MSK | audit | rev4: закрытие N-ряда rev3; ждём diff-аудит неавторов |
+| 2026-12-01 17:39 MSK | audit | rev4: закрытие N-ряда rev3; diff-аудит у неавторов |
 | 2026-12-01 17:41 MSK | finding | rev3/rev4 diff: Fbl1/Fbl2/Fbl10 fail + N1–N6; N2 bl owner, N3/N4 min, Fbl2b → rev5 |
 | 2026-12-01 17:42 MSK | audit | rev6 заморожена: revision=rev6 sha256=5c8393bf…; diff-аудит N7/N10 у qa-sr |
 | 2026-12-01 17:43 MSK | finding | rev5 приёмка: qa-sr pass; backend-lead N7/N10 maj, N8/N9 min → rev6 |
 | 2026-12-01 17:44 MSK | finding | rev6 дифф-аудит: qa-sr pass; N8/Mn1/Mn2 min → rev7 |
-| 2026-12-01 17:46 MSK | audit | rev7 заморожена: revision=rev7 sha256=73699054… (тело без журнала) |
-| 2026-12-01 17:48 MSK | gate | rev7 blockers=0 GO; старт исполнения: П1 (backend-lead), П2.1+baseline (qa-sr) |
-| 2026-12-01 17:45 MSK | finding | П1: K1 maj (kind-фильтр), K2 min; baseline снят (38 строк) → rev8 |
-| 2026-12-01 17:46 MSK | audit | rev8 заморожена: revision=rev8 sha256=e916da16… (тело без журнала) |
 | 2026-12-01 17:44 MSK | step | qa П2.1+baseline: 15/17 passed, 2 предсуществующих; red-repro с 8928be9 |
-| 2026-12-01 17:46 MSK | finding | П1: K1 maj (kind-фильтр), K2 min; baseline снят (38 строк) → rev8 |
+| 2026-12-01 17:45 MSK | finding | П1: K1 maj (kind-фильтр), K2 min; baseline снят (38 строк) → rev8 |
+| 2026-12-01 17:46 MSK | audit | rev7 заморожена: revision=rev7 sha256=73699054… (тело без журнала) |
 | 2026-12-01 17:46 MSK | audit | rev8 заморожена: revision=rev8 sha256=e916da16… (тело без журнала) |
+| 2026-12-01 17:47 MSK | gate | rev7 blockers=0 GO; старт П1 (backend-lead), П2.1+baseline (qa-sr) |
 | 2026-12-01 17:47 MSK | gate | rev8 blockers=0 GO; П3 (backend-lead), П2.2 (qa-sr) |
 | 2026-12-01 17:49 MSK | step | П3: tweaks/agent-guards-host.js +170/−2; 20/20 cancel-bg, 10/10 guards |
 | 2026-12-01 17:50 MSK | step | П4 зелёный: 20/20 ×3, 10/10; not_checked: traffic-light, composer-mode, updater |
 | 2026-12-01 17:51 MSK | step | П5: коммиты 604af3a (qa), 27a94a7 (план), d253d4d (фикс+docs); tree clean |
-| 2026-12-01 17:54 MSK | spawn | verifier-субагент П6 (не автор): опровержение «готово» на d253d4d |
-| 2026-12-01 17:56 MSK | finding | verifier: pass, V1 maj (кейс 6 gone не покрыт), V2–V7 min → доработка |
-| 2026-12-01 17:57 MSK | step | V6/V5: backend-lead 9c8f5a0 (1 запись на задачу; права 644 в PR) |
-| 2026-12-01 17:58 MSK | step | V1–V4: qa-sr 267b8b4 (кейсы 21–24: gone, один журнал, обычный конец, agentGuards=false) |
+| 2026-12-01 17:54 MSK | spawn | verifier П6 (не автор): опровержение «готово» на d253d4d |
+| 2026-12-01 17:56 MSK | finding | verifier: pass, V1 maj (gone), V2–V7 min → доработка |
+| 2026-12-01 17:57 MSK | step | V6/V5: backend 9c8f5a0 (1 запись на задачу; права 644 в PR) |
+| 2026-12-01 17:58 MSK | step | V1–V4: qa 267b8b4 (кейсы 21–24) |
 | 2026-12-01 18:00 MSK | step | повторная приёмка verifier на 267b8b4 (V1–V7) |
 | 2026-12-01 18:01 MSK | audit | rev9 заморожена: revision=rev9 sha256=9e2d1e31… (тело без журнала) |
+| 2026-12-01 18:02 MSK | finding | verifier2: W1 maj (устаревший md5 в PR), W2–W4 min → закрытие |
