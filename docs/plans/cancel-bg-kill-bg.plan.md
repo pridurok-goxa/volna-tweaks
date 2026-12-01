@@ -33,7 +33,7 @@ ID / что / зона записи / AC (артефакт/проверка/ож
 - Оценка: ≈2 мест ≈ 45–65k токенов (оценка).
 
 ## Аудит плана
-Ревизия: rev2 `sha256=0f476ba11a88acac01c2ed009a0ef9120786b88ffdd3a47ecb1a7c13586b3025` (первый аудит), rev3 `sha256=50c1c8963151419ff697ae4f469b2f4df94c482566c5f6c54c9dc8a6c8d5ea97` (правка majors), **rev6 — текущая ревизия, заморожена для приёмки**. Хеш ревизии — `sha256` ТЕЛА плана без раздела `## Журнал` (журнал только дописывается и хеш не меняет); запись в журнал: `revision=rev6 sha256=<S>`; проверка: `sed '/^## Журнал/,$d' docs/plans/cancel-bg-kill-bg.plan.md | sha256sum`. Итог S2: 0 blocker, 13 majors, 7 min; diff-аудит rev3: Fbl1/Fbl2/Fbl10 → fail, N1–N6; diff-аудит rev4: N2-bl (фильтр owner), N3/N4 (min), Fbl2b; приёмка rev5: qa-sr pass, backend-lead — N7/N10 (maj) + N8/N9 (min) → все закрыты в rev6.
+Ревизия: rev2 `sha256=0f476ba11a88acac01c2ed009a0ef9120786b88ffdd3a47ecb1a7c13586b3025` (первый аудит), rev3 `sha256=50c1c8963151419ff697ae4f469b2f4df94c482566c5f6c54c9dc8a6c8d5ea97` (правка majors), **rev9 — текущая ревизия, заморожена для финальной приёмки**. Хеш ревизии — `sha256` ТЕЛА плана без раздела `## Журнал` (журнал только дописывается и хеш не меняет); запись в журнал: `revision=rev9 sha256=<S>`; проверка: `sed '/^## Журнал/,$d' docs/plans/cancel-bg-kill-bg.plan.md | sha256sum`. Итог S2: 0 blocker, 13 majors, 7 min; diff-аудит rev3: Fbl1/Fbl2/Fbl10 → fail, N1–N6; diff-аудит rev4: N2-bl (фильтр owner), N3/N4 (min), Fbl2b; приёмка rev5: qa-sr pass, backend-lead — N7/N10 (maj) + N8/N9 (min); приёмка rev6: qa-sr pass; П1: K1/K2; приёмка П6 verifier: pass, V1 (maj) + V2–V7 (min) → закрыты в 267b8b4/9c8f5a0/8cb7fda.
 
 | ID | sev | находка | решение (в rev6) |
 |---|---|---|---|
@@ -78,6 +78,13 @@ ID / что / зона записи / AC (артефакт/проверка/ож
 | Mn2(rev6) | min | нет строк M1–M3 в §Аудит | fixed: строки добавлены (настоящая правка) |
 | K1(П1) | maj | фильтр без `job.kind` → погаснут pty-send/workflow той же сессии | fixed: `job.kind==='bash'` в П3 + кейс (12) (план:18, план:19) |
 | K2(П1) | min | `session/cancel` плагину не доставляется; единственный сигнал — `turn/end(aborted)` | fixed: формулировка «наблюдаемый сигнал» (план:4) |
+| V1(П6) | maj | кейс 6 (`outcome=gone`) не покрыт тестом | fixed: кейс 21 — vanishAfterList, unknown job → gone (267b8b4) |
+| V2(П6) | min | кейс 3 слаб (нет счёта строк журнала) | fixed: ровно 1 строка на задачу при повторной отмене (267b8b4) |
+| V3(П6) | min | нет кейса «`turn/end` с kind≠aborted не гасит» | fixed: кейс с kind='completed' (267b8b4) |
+| V4(П6) | min | нет кейса `agentGuards=false` | fixed: кейс activate с флагом false (267b8b4) |
+| V5(П6) | min | PR-док: права rw-rw-r-- vs 644 | fixed: 9c8f5a0 (644) |
+| V6(П6) | min | таймаут: возможны 2 строки журнала на задачу | fixed: одна запись на задачу за диспатч (9c8f5a0) |
+| V7(П6) | min | порядок MSK журнала | fixed: 8cb7fda |
 
 Квитанции: backend-lead | rev2 0f476ba1… | zones=qa,devops | findings=12 | NO-GO; qa-sr | rev3 | zones=arch,backend-riski | findings=8 | NO-GO; оба diff-аудит rev3/rev4 — fail до закрытия maj → закрыты в rev5. Повторная приёмка rev5 — неавторами (backend-lead ↔ qa-sr). GO исполнения — после `gate | rev5 | blockers=0 | GO` в журнале.
 
@@ -132,3 +139,4 @@ ID / что / зона записи / AC (артефакт/проверка/ож
 | 2026-12-01 17:57 MSK | step | V6/V5: backend-lead 9c8f5a0 (1 запись на задачу; права 644 в PR) |
 | 2026-12-01 17:58 MSK | step | V1–V4: qa-sr 267b8b4 (кейсы 21–24: gone, один журнал, обычный конец, agentGuards=false) |
 | 2026-12-01 18:00 MSK | step | повторная приёмка verifier на 267b8b4 (V1–V7) |
+| 2026-12-01 18:01 MSK | audit | rev9 заморожена: revision=rev9 sha256=9e2d1e31… (тело без журнала) |
