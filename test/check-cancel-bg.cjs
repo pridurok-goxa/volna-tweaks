@@ -58,6 +58,8 @@ const CANCEL_BG_JOB_STATUSES = Object.freeze(['running', 'stopping']);
 const HANDLER_LIMIT_MS = 2000;
 /** Допуск на дрожание таймеров Node при проверке предела. */
 const HANDLER_TOLERANCE_MS = 250;
+/** Потолок числа задач, которые плагин гасит за один диспатч (план W4). */
+const CANCEL_BG_MAX_JOBS = 200;
 /** Пауза перед SIGKILL: dsh-bash-local graceMs по умолчанию = 3000 мс. */
 const GRACE_MS = 3000;
 
@@ -796,6 +798,50 @@ async function test(name, fn) {
         const entries = journalByRule(CANCEL_BG_RULE).filter((entry) => entry.jobId === 'job-count');
         assert.equal(entries.length, 1, `записей по задаче после двух отмен: ${entries.length} (ожидалась 1)`);
         assert.equal(jobs.calls.length, 1, `вызовов kill по задаче: ${jobs.calls.length} (ожидался 1)`);
+      } finally {
+        stopPlugin();
+      }
+    });
+
+    await test('плагин: потолок 200 задач — гасит 200 по порядку list, остаток 50 жив, одна пометка cap', async () => {
+      const jobs = createFakeJobs();
+      const total = 250;
+      const probe = startGroup('sleep 300');
+      /** Задачи сверх потолка: реальные процессы, должны остаться живыми. */
+      const survivors = [];
+      for (let index = 1; index <= total; index += 1) {
+        const id = `job-${String(index).padStart(3, '0')}`;
+        if (index === 1) {
+          jobs.add({ id, owner: 's1', pgid: probe.pgid });
+        } else if (index > CANCEL_BG_MAX_JOBS) {
+          const group = startGroup('sleep 300');
+          survivors.push({ id, pgid: group.pgid });
+          jobs.add({ id, owner: 's1', pgid: group.pgid });
+        } else {
+          jobs.add({ id, owner: 's1' });
+        }
+      }
+      const marks = journalByRule(CANCEL_BG_RULE).length;
+      const ctx = createStubCtx({ jobs });
+      plugin.activate(ctx, {});
+      try {
+        await awaitCancel(ctx, 's1');
+        const expected = Array.from({ length: CANCEL_BG_MAX_JOBS }, (_, index) => `job-${String(index + 1).padStart(3, '0')}`);
+        assert.equal(jobs.calls.length, CANCEL_BG_MAX_JOBS, `kill вызван ${jobs.calls.length} раз (потолок ${CANCEL_BG_MAX_JOBS})`);
+        assert.deepEqual(jobs.calls.map((call) => call.id), expected, 'погашены первые 200 задач в порядке list');
+        assert.equal(await waitGroupDead(probe.pgid, 10000), true, 'задача внутри потолка погашена');
+        for (const survivor of survivors) {
+          assert.equal(alive(survivor.pgid), true, `процессы ${survivor.id} живы (сверх потолка)`);
+        }
+        const added = journalByRule(CANCEL_BG_RULE).slice(marks);
+        const caps = added.filter((entry) => entry.outcome === 'cap');
+        assert.equal(caps.length, 1, `строк outcome=cap в журнале: ${caps.length} (ожидалась 1)`);
+        assert.equal(caps[0].cap, CANCEL_BG_MAX_JOBS, 'в пометке cap=200');
+        assert.equal(caps[0].sessionId, 's1', 'в пометке sessionId');
+        const perJob = added.filter((entry) => typeof entry.jobId === 'string');
+        assert.equal(perJob.length, CANCEL_BG_MAX_JOBS, `строк по задачам: ${perJob.length} (ожидалось ${CANCEL_BG_MAX_JOBS})`);
+        const overCap = perJob.filter((entry) => !expected.includes(entry.jobId));
+        assert.deepEqual(overCap, [], 'строк по задачам сверх потолка нет');
       } finally {
         stopPlugin();
       }
