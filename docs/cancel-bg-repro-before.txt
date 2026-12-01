@@ -1,0 +1,64 @@
+EVIDENCE: красный прогон П2.2 (баг воспроизведён ДО фикса)
+Снят: 2026-12-01 17:49 MSK
+План: rev8, тело e916da16c9c4f5e768c49e0b4b7c8586639fcec7c991e8d648a571217c75c667
+Клон: /home/goxa/project/infra/.wt/volna-tweaks-cancel-bg (ветка fix/cancel-kills-bg-20261201, HEAD 8928be9)
+
+Как получен: фикс П3 (backend-lead) лёг в tweaks/agent-guards-host.js в 17:47–17:48 MSK — раньше первого запуска теста.
+Чтобы доказательство осталось честным, прогон сделан на плагине из закоммиченного HEAD (8928be9:tweaks/agent-guards-host.js =
+файл живого релиза 1ceb567…, md5 f6ae4a254b2577ab1fa501fb9c5a38b1) в отдельном дереве /tmp/cb-redrun.D4oBn1
+с тем же тест-файлом; боевой клон и боевой журнал не тронуты (DSH_HOME во временном каталоге).
+
+Команда: TZ=Europe/Moscow DSH_HOME=<tmp> node /tmp/cb-redrun.D4oBn1/test/check-cancel-bg.cjs
+
+--- вывод (exit=1) ---
+(node:4153021) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ok каркас: $DSH_HOME изолирован во временном каталоге
+ok каркас: процесс запускается лидером своей группы
+ok реестр: list отдаёт свои и бесхозные, чужое скрыто
+ok реестр: kill чужой задачи — отказ по fence
+ok реестр: kill гасит всю группу — родителя и дочерний процесс
+ok реестр: задача с trap "" TERM гибнет только через эскалацию SIGKILL
+ok реестр: уже завершённая задача — already-finished, идемпотентность
+ok каркас: тестраннер и его группа не задеты
+ok каркас: cleanup гасит все группы теста
+ok каркас: боевой журнал плагина не изменён
+FAIL плагин: kill вызван для каждой незавершённой bash-задачи сессии, процессы мертвы
+AssertionError [ERR_ASSERTION]: kill не вызван для задач сессии (вызовы: [])
++ actual - expected
+
++ []
+- [
+-   'job-running',
+-   'job-stopping'
+- ]
+
+    at /tmp/cb-redrun.D4oBn1/test/check-cancel-bg.cjs:636:16
+    at async test (/tmp/cb-redrun.D4oBn1/test/check-cancel-bg.cjs:477:5)
+    at async /tmp/cb-redrun.D4oBn1/test/check-cancel-bg.cjs:625:5 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [],
+  expected: [Array],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+AssertionError [ERR_ASSERTION]: kill не вызван для задач сессии (вызовы: [])
++ actual - expected
+
++ []
+- [
+-   'job-running',
+-   'job-stopping'
+- ]
+
+    at /tmp/cb-redrun.D4oBn1/test/check-cancel-bg.cjs:636:16
+    at async test (/tmp/cb-redrun.D4oBn1/test/check-cancel-bg.cjs:477:5)
+    at async /tmp/cb-redrun.D4oBn1/test/check-cancel-bg.cjs:625:5 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [],
+  expected: [Array],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}

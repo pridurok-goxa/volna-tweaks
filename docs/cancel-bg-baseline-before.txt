@@ -1,0 +1,38 @@
+BASELINE тестов volna-tweaks ДО первых правок tweaks/ (полоса П4, п.4 плана)
+Снят: 2026-12-01 17:44 MSK (TZ=Europe/Moscow date)
+Клон: /home/goxa/project/infra/.wt/volna-tweaks-cancel-bg (ветка fix/cancel-kills-bg-20261201, HEAD 8928be98356a6e8cec6a9eb88d2986236bb5a1b1)
+План: docs/plans/cancel-bg-kill-bg.plan.md, rev7, хеш тела (без ## Журнал) 73699054b0293e1e3787c58092a1ad5879e2965ec3e0c4924fc278e147ae8bdc
+Правок tweaks/ не было: git status --porcelain до прогона — только `?? docs/plans/cancel-bg-kill-bg.plan.md` и этот файл.
+
+Команда прогона (каждый тест отдельно, изоляция от боевого $DSH_HOME):
+  TZ=Europe/Moscow DSH_HOME=<tmp>/<тест>-home timeout 240 node test/<тест>.cjs
+Свободно на /: 30G (df -h /; порог плана — ≥10 GiB).
+
+Итог: 17 существующих тестов запущено, 15 passed, 2 предсуществующих фейла (не связаны с правкой, причины ниже).
+Предсуществующий фейл не возвращается владельцу П3: он попадает в not_checked отчёта П4.
+
+| тест | exit | вердикт |
+|---|---|---|
+| check-agent-guards | 0 | passed (agent-guards: 10 passed) |
+| check-client | 0 | passed (все проверки пройдены) |
+| check-composer-mode | 1 | ПРЕДСУЩЕСТВУЮЩИЙ ФЕЙЛ: нужен внешний upstream-бандл (assert «Set HARNESS_COMPOSER_CLIENT…», check-composer-mode.cjs:8) и пакет happy-dom во временном рантайме; в установке HARNESS нет ни того, ни другого, установка запрещена → not_checked |
+| check-download | 0 | passed (PASS 5) |
+| check-file-download | 0 | passed |
+| check-goal-keepalive | 0 | passed (11 проверок) |
+| check-host | 0 | passed (check-host: ok) |
+| check-light-panel | 0 | passed |
+| check-mobile-composer | 0 | passed |
+| check-mobile-overlays | 0 | passed |
+| check-mobile-sidebar | 0 | passed |
+| check-mobile-tabs | 0 | passed |
+| check-queue-edit | 0 | passed (PASS 7) |
+| check-queue-editor | 0 | passed |
+| check-tweaks-switch | 0 | passed |
+| check-updater | 1 | ПРЕДСУЩЕСТВУЮЩИЙ ФЕЙЛ: артефакт имени worktree. stateDir() = join(root, basename(PLUGIN_DIR)) (tweaks/updater-host.js:195) даёт <tmp>/volna-tweaks-cancel-bg, а тест ждёт <tmp>/dsh-tweaks (test/check-updater.cjs:418). В каноне с каталогом dsh-tweaks тест проходит; в клоне с иным именем каталога — падает до правок. Not_checked отчёта П4 с этой причиной |
+| check-whisper | 0 | passed (check-whisper: ok) |
+
+Отдельно по плану П4:
+- check-traffic-light: not_checked (стендовый тест, стенд/браузер не используется) — не запускался.
+- check-cancel-bg: red by design (репро) — на момент baseline файла test/check-cancel-bg.cjs ещё нет; тест создаётся в П2 и обязан быть красным до фикса П3 (кейс «kill не вызван для задач сессии»). Baseline-исключение для него НЕ действует: в П4 красный check-cancel-bg = FAIL, а не «предсуществующий фейл».
+
+Журнал боевого профиля не тронут: все прогоны шли с DSH_HOME во временном каталоге (/tmp/cancel-bg-baseline.t7Ctux/<тест>-home), файла /home/dshagent/.dsh/dsh-tweaks/agent-guards.jsonl прогоны не писали.
