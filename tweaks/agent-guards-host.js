@@ -489,9 +489,10 @@ export function isCancelEvent(session, event) {
  * вне scope — план П3) и только незавершённые статусы.
  * @param {object} jobs - реестр `ctx.get('jobs')`.
  * @param {string} sessionId - сессия, чьи задачи гасим.
+ * @param {object} [info] - выходной признак усечения (`info.truncated = true`).
  * @returns {object[]} проекции задач для `jobs.kill`.
  */
-export function collectCancelJobs(jobs, sessionId) {
+export function collectCancelJobs(jobs, sessionId, info = {}) {
   let list;
   try {
     list = typeof jobs?.list === 'function' ? jobs.list(sessionId) : [];
@@ -501,7 +502,10 @@ export function collectCancelJobs(jobs, sessionId) {
   if (!Array.isArray(list)) return [];
   const out = [];
   for (const job of list) {
-    if (out.length >= CANCEL_BG_MAX_JOBS) break;
+    if (out.length >= CANCEL_BG_MAX_JOBS) {
+      info.truncated = true;
+      break;
+    }
     try {
       if (job?.owner !== sessionId) continue;
       if (job.kind !== CANCEL_BG_JOB_KIND) continue;
@@ -592,7 +596,11 @@ export function activate(ctx, config) {
       const jobs = typeof ctx?.get === 'function' ? ctx.get('jobs') : undefined;
       if (jobs === undefined || jobs === null) return;
       const sessionId = session.id;
-      const targets = collectCancelJobs(jobs, sessionId);
+      const capInfo = {};
+      const targets = collectCancelJobs(jobs, sessionId, capInfo);
+      if (capInfo.truncated) {
+        logEvent({ rule: CANCEL_BG_RULE, sessionId: shortId(sessionId), outcome: 'cap', cap: CANCEL_BG_MAX_JOBS });
+      }
       if (targets.length === 0) return;
       /** Исход по каждой задаче: одна строка журнала на задачу за диспатч. */
       const results = new Map();
