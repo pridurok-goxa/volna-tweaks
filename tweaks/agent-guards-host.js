@@ -27,6 +27,18 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
  *     у одного агента: N-й и следующие такие же получают отказ, другой вызов
  *     сбрасывает счётчик.
  *
+ * Пятое правило — гашение фоновых задач при отмене хода (план
+ * `docs/plans/cancel-bg-kill-bg.plan.md`): по `session/event` → `turn/end` с
+ * `data.reason.kind === 'aborted'` (кнопка «Стоп», agent_unstick, внешний
+ * `session/cancel`) плагин перечисляет задачи сессии в штатном fenced-реестре
+ * dsh `ctx.get('jobs')`, отбирает `owner === sessionId && kind === 'bash' &&
+ * status in (running, stopping)` и зовёт `jobs.kill(id, sessionId, 'cancel-bg')`.
+ * Сигналы (SIGTERM группе → 3 с → SIGKILL) шлёт сам dsh; задач без владельца,
+ * чужих сессий, `pty-send` и `workflow` не трогаем. Строка журнала: правило
+ * `cancel-bg`, поля sessionId/jobId/outcome/durationMs, командные строки не
+ * пишутся. Подчиняется флагу `agentGuards`; подписка снимается в `deactivate()`.
+ * Проход ограничен 2000 мс: что не успело — `outcome=timeout`, ход не ждёт.
+ *
  * Отказ пишется строкой JSON в `$DSH_HOME/dsh-tweaks/agent-guards.jsonl`
  * (ротация 1 МБ): время, правило, инструмент, сессия, № промаха. Значение
  * секрета в журнал не попадает — только вид совпадения.
@@ -48,6 +60,27 @@ const LOG_NAME = 'agent-guards.jsonl';
 const LOG_MAX_BYTES = 1024 * 1024;
 /** Таймаут git-проверок. */
 const GIT_TIMEOUT_MS = 3000;
+
+/** Событие сессии — единственный наблюдаемый сигнал отмены хода (dsh-session/lib/index.js:1585-1601). */
+export const CANCEL_BG_EVENT = 'session/event';
+/** Тип записи о конце хода в журнале сессии. */
+export const CANCEL_BG_TURN_END = 'turn/end';
+/** Причина конца хода при отмене: `cancelled` в dsh не существует (types.d.ts:171-181). */
+export const CANCEL_BG_REASON = 'aborted';
+/** Вид фоновой задачи, которую гасим при отмене (dsh-tool-bash/lib/index.js:395). */
+export const CANCEL_BG_JOB_KIND = 'bash';
+/** Причина kill, которую плагин передаёт в реестр dsh. */
+export const CANCEL_BG_KILL_REASON = 'cancel-bg';
+/** Правило журнала для строк отмены (поле `rule`). */
+export const CANCEL_BG_RULE = 'cancel-bg';
+/** Предел одного прохода по задачам: дальше `outcome=timeout`, ход не ждёт. */
+export const CANCEL_BG_TIMEOUT_MS = 2000;
+/** Запас бюджета: возврат обработчика должен уложиться в `CANCEL_BG_TIMEOUT_MS`. */
+const CANCEL_BG_RETURN_MARGIN_MS = 250;
+/** Сколько задач максимум перебираем за одну отмену (журнал не заливаем). */
+const CANCEL_BG_MAX_JOBS = 200;
+/** Незавершённые статусы задачи (dsh-jobs/lib/index.js:42). */
+export const CANCEL_BG_JOB_STATUSES = Object.freeze(['running', 'stopping']);
 
 /** Пути, запись в которые в основном checkout разрешена (относительно корня репо). */
 export const DEFAULT_ROOT_WRITE_ALLOW = ['docs/plans/', '.cursor/plans/', 'reports/', '.local/', '.wt/', 'INFRA-CHANGES.md'];
@@ -425,6 +458,63 @@ export function denialText(hit) {
   return `volna-tweaks agent-guards [${hit.rule}]: ${hit.reason}. ${advice} Скилл: ${info.skill}. Промахи аудита 13.11: № ${info.misses}. Вызов не выполнен.`;
 }
 
+/** Строка-идентификатор для журнала: обрезана и без переводов строк. */
+function shortId(value) {
+  if (typeof value !== 'string') return undefined;
+  return value.replace(/[\r\n\t]+/g, ' ').slice(0, 120);
+}
+
+/**
+ * Событие отмены хода: `turn/end` с `data.reason.kind === 'aborted'`.
+ * @param {{id?: string}} session - объект сессии из `session/event`.
+ * @param {{type?: string, data?: object}} event - запись журнала сессии.
+ * @returns {boolean} true, если ход отменён (кнопка «Стоп», agent_unstick, внешний cancel).
+ */
+export function isCancelEvent(session, event) {
+  try {
+    if (event?.type !== CANCEL_BG_TURN_END) return false;
+    if (event?.data?.reason?.kind !== CANCEL_BG_REASON) return false;
+    return typeof session?.id === 'string' && session.id.length > 0;
+  } catch (_error) {
+    return false;
+  }
+}
+
+/**
+ * Задачи сессии, которые гасим при отмене хода.
+ *
+ * Фильтр повторяет семантику dsh-jobs-local:503-599: `list()` отдаёт и задачи без
+ * владельца, и свои; `owner` в проекции есть только у задач с владельцем. Поэтому
+ * берём строго `owner === sessionId`, только bash-задачи (`pty-send`/`workflow`
+ * вне scope — план П3) и только незавершённые статусы.
+ * @param {object} jobs - реестр `ctx.get('jobs')`.
+ * @param {string} sessionId - сессия, чьи задачи гасим.
+ * @returns {object[]} проекции задач для `jobs.kill`.
+ */
+export function collectCancelJobs(jobs, sessionId) {
+  let list;
+  try {
+    list = typeof jobs?.list === 'function' ? jobs.list(sessionId) : [];
+  } catch (_error) {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const job of list) {
+    if (out.length >= CANCEL_BG_MAX_JOBS) break;
+    try {
+      if (job?.owner !== sessionId) continue;
+      if (job.kind !== CANCEL_BG_JOB_KIND) continue;
+      if (!CANCEL_BG_JOB_STATUSES.includes(job.status)) continue;
+      if (typeof job.id !== 'string' || job.id.length === 0) continue;
+      out.push(job);
+    } catch (_error) {
+      /* испорченная запись не мешает остальным */
+    }
+  }
+  return out;
+}
+
 /** Каталог журнала; без DSH_HOME — null. */
 function logDir() {
   const home = typeof process === 'object' ? process?.env?.DSH_HOME : undefined;
@@ -459,7 +549,7 @@ let runtime = null;
  */
 export function activate(ctx, config) {
   if (runtime !== null) deactivate();
-  const state = { config: config ?? {}, loop: createLoopDetector(3), dispose: null };
+  const state = { config: config ?? {}, loop: createLoopDetector(3), dispose: null, disposeCancel: null };
   const cwdOf = (agent) => {
     try {
       const wd = typeof ctx?.get === 'function' ? ctx.get('workingDirectory') : undefined;
@@ -488,8 +578,79 @@ export function activate(ctx, config) {
     });
     return { kind: 'deny', reason: denialText(hit), info: { name: 'VolnaAgentGuard', code: `agent-guards/${hit.rule}` } };
   };
+  /**
+   * Отмена хода: погасить фоновые bash-задачи этой сессии через штатный реестр dsh.
+   *
+   * Плагин не ищет pid/pgid и не шлёт сигналов: `jobs.kill` в dsh сам делает
+   * SIGTERM группе → graceMs → SIGKILL (dsh-bash-local:28, dsh-subprocess-local:522).
+   * Любая ошибка — только строка в журнал (fail-open): ход не ломается.
+   */
+  const cancelHandler = async (session, event) => {
+    try {
+      if (state.config?.agentGuards === false) return;
+      if (!isCancelEvent(session, event)) return;
+      const jobs = typeof ctx?.get === 'function' ? ctx.get('jobs') : undefined;
+      if (jobs === undefined || jobs === null) return;
+      const sessionId = session.id;
+      const targets = collectCancelJobs(jobs, sessionId);
+      if (targets.length === 0) return;
+      const handled = new Set();
+      let timer = null;
+      const killAll = (async () => {
+        for (const job of targets) {
+          const started = Date.now();
+          try {
+            const result = await Promise.resolve(jobs.kill(job.id, sessionId, CANCEL_BG_KILL_REASON));
+            handled.add(job.id);
+            logEvent({
+              rule: CANCEL_BG_RULE,
+              sessionId: shortId(sessionId),
+              jobId: shortId(job.id),
+              outcome: result === 'already-finished' ? 'already-finished' : 'requested',
+              durationMs: Date.now() - started,
+            });
+          } catch (error) {
+            handled.add(job.id);
+            const message = String(error?.message ?? error);
+            logEvent({
+              rule: CANCEL_BG_RULE,
+              sessionId: shortId(sessionId),
+              jobId: shortId(job.id),
+              outcome: message.startsWith('unknown job') ? 'gone' : 'error',
+              durationMs: Date.now() - started,
+              error: message.slice(0, 120),
+            });
+          }
+        }
+      })();
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), CANCEL_BG_TIMEOUT_MS - CANCEL_BG_RETURN_MARGIN_MS);
+      });
+      const verdict = await Promise.race([killAll, timeout]);
+      clearTimeout(timer);
+      if (verdict === 'timeout') {
+        for (const job of targets) {
+          if (handled.has(job.id)) continue;
+          logEvent({ rule: CANCEL_BG_RULE, sessionId: shortId(sessionId), jobId: shortId(job.id), outcome: 'timeout' });
+        }
+      }
+    } catch (error) {
+      try {
+        logEvent({
+          rule: CANCEL_BG_RULE,
+          sessionId: shortId(session?.id),
+          outcome: 'error',
+          error: String(error?.message ?? error).slice(0, 120),
+        });
+      } catch (_error) {
+        /* журнал недоступен — ход всё равно продолжается */
+      }
+    }
+  };
   const off = ctx.on('tools/pre-execute', handler, { prepend: true });
   state.dispose = typeof off === 'function' ? off : null;
+  const offCancel = typeof ctx?.on === 'function' ? ctx.on(CANCEL_BG_EVENT, cancelHandler) : null;
+  state.disposeCancel = typeof offCancel === 'function' ? offCancel : null;
   runtime = state;
   logEvent({ rule: 'start', pid: process.pid, config: summary(state.config) });
 }
@@ -511,13 +672,20 @@ export function update(config) {
   logEvent({ rule: 'update', config: summary(runtime.config) });
 }
 
-/** Снять хук. */
+/** Снять хук и подписку на отмену хода. */
 export async function deactivate() {
   const state = runtime;
   runtime = null;
   if (state?.dispose) {
     try {
       state.dispose();
+    } catch (_error) {
+      /* уже снят */
+    }
+  }
+  if (state?.disposeCancel) {
+    try {
+      state.disposeCancel();
     } catch (_error) {
       /* уже снят */
     }
