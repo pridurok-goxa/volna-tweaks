@@ -847,6 +847,55 @@ async function test(name, fn) {
       }
     });
 
+    await test('плагин: ровно 200 своих задач не дают ложной пометки cap', async () => {
+      const jobs = createFakeJobs();
+      const probe = startGroup('sleep 300');
+      for (let index = 1; index <= CANCEL_BG_MAX_JOBS; index += 1) {
+        const id = `job-${String(index).padStart(3, '0')}`;
+        jobs.add(index === 1 ? { id, owner: 's1', pgid: probe.pgid } : { id, owner: 's1' });
+      }
+      // В хвосте list — задача не наша, но ВИДИМАЯ в list (owner undefined):
+      // dsh-jobs-local:503-505 отдаёт её любому caller'у, и старый код ставил
+      // пометку cap на 201-й итерации, хотя отбрасывать было нечего.
+      const foreignGroup = startGroup('sleep 300');
+      jobs.add({ id: 'job-unowned-tail', owner: undefined, pgid: foreignGroup.pgid });
+      // Задача другого владельца в list не попадает вовсе (fence dsh) — проверяем ниже.
+      const ownedByS2 = startGroup('sleep 300');
+      jobs.add({ id: 'job-foreign-owned', owner: 's2', pgid: ownedByS2.pgid });
+      const marks = journalByRule(CANCEL_BG_RULE).length;
+      const ctx = createStubCtx({ jobs });
+      plugin.activate(ctx, {});
+      try {
+        await awaitCancel(ctx, 's1');
+        const expected = Array.from({ length: CANCEL_BG_MAX_JOBS }, (_, index) => `job-${String(index + 1).padStart(3, '0')}`);
+        assert.equal(jobs.calls.length, CANCEL_BG_MAX_JOBS, `kill вызван ${jobs.calls.length} раз (ожидалось ${CANCEL_BG_MAX_JOBS})`);
+        assert.deepEqual(jobs.calls.map((call) => call.id), expected, 'погашены ровно свои 200 задач в порядке list');
+        assert.equal(await waitGroupDead(probe.pgid, 10000), true, 'задача сессии погашена');
+        assert.equal(alive(foreignGroup.pgid), true, 'процессы задачи без владельца живы');
+        assert.equal(alive(ownedByS2.pgid), true, 'процессы задачи другой сессии живы');
+        assert.equal(
+          jobs.list('s1').some((job) => job.id === 'job-foreign-owned'),
+          false,
+          'задача другой сессии в list(s1) не видна (fence dsh) — ложный cap ей не грозит',
+        );
+        const added = journalByRule(CANCEL_BG_RULE).slice(marks);
+        const caps = added.filter((entry) => entry.outcome === 'cap');
+        assert.equal(caps.length, 0, `строк outcome=cap: ${caps.length} — отбрасывания не было, пометка ложная`);
+        assert.equal(
+          added.filter((entry) => typeof entry.jobId === 'string').length,
+          CANCEL_BG_MAX_JOBS,
+          'строк по задачам ровно 200',
+        );
+        assert.equal(
+          added.filter((entry) => entry.jobId === 'job-unowned-tail' || entry.jobId === 'job-foreign-owned').length,
+          0,
+          'строк по ненашим задачам нет',
+        );
+      } finally {
+        stopPlugin();
+      }
+    });
+
     await test('плагин: конец хода не по отмене (reason.kind !== aborted) не гасит задачи', async () => {
       const jobs = createFakeJobs();
       const group = startGroup('sleep 300');
