@@ -594,45 +594,44 @@ export function activate(ctx, config) {
       const sessionId = session.id;
       const targets = collectCancelJobs(jobs, sessionId);
       if (targets.length === 0) return;
-      const handled = new Set();
+      /** Исход по каждой задаче: одна строка журнала на задачу за диспатч. */
+      const results = new Map();
       let timer = null;
-      const killAll = (async () => {
-        for (const job of targets) {
+      // Каждую задачу гасим независимо: зависший kill одной не задерживает другие.
+      const killAll = Promise.all(
+        targets.map(async (job) => {
           const started = Date.now();
           try {
             const result = await Promise.resolve(jobs.kill(job.id, sessionId, CANCEL_BG_KILL_REASON));
-            handled.add(job.id);
-            logEvent({
-              rule: CANCEL_BG_RULE,
-              sessionId: shortId(sessionId),
-              jobId: shortId(job.id),
+            results.set(job.id, {
               outcome: result === 'already-finished' ? 'already-finished' : 'requested',
               durationMs: Date.now() - started,
             });
           } catch (error) {
-            handled.add(job.id);
             const message = String(error?.message ?? error);
-            logEvent({
-              rule: CANCEL_BG_RULE,
-              sessionId: shortId(sessionId),
-              jobId: shortId(job.id),
+            results.set(job.id, {
               outcome: message.startsWith('unknown job') ? 'gone' : 'error',
               durationMs: Date.now() - started,
               error: message.slice(0, 120),
             });
           }
-        }
-      })();
+        }),
+      );
       const timeout = new Promise((resolve) => {
         timer = setTimeout(() => resolve('timeout'), CANCEL_BG_TIMEOUT_MS - CANCEL_BG_RETURN_MARGIN_MS);
       });
-      const verdict = await Promise.race([killAll, timeout]);
+      await Promise.race([killAll, timeout]);
       clearTimeout(timer);
-      if (verdict === 'timeout') {
-        for (const job of targets) {
-          if (handled.has(job.id)) continue;
-          logEvent({ rule: CANCEL_BG_RULE, sessionId: shortId(sessionId), jobId: shortId(job.id), outcome: 'timeout' });
-        }
+      // Журнал пишем только здесь и один раз на задачу: продолжение killAll после
+      // таймаута уже не пишет строк, поэтому поздний исход не даёт второй записи.
+      for (const job of targets) {
+        const done = results.get(job.id);
+        logEvent({
+          rule: CANCEL_BG_RULE,
+          sessionId: shortId(sessionId),
+          jobId: shortId(job.id),
+          ...(done === undefined ? { outcome: 'timeout' } : done),
+        });
       }
     } catch (error) {
       try {

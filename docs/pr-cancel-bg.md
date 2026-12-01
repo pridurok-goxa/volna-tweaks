@@ -46,7 +46,8 @@ tweaks/agent-guards-host.js
    ls -l tweaks/agent-guards-host.js tweaks/agent-guards-host.js.bak-pre-cancel-bg-<дата>
    ```
 
-   Ожидаемо: владелец/группа `dshagent:dshagent`, права `rw-rw-r--`.
+   Ожидаемо: владелец/группа `dshagent:dshagent`, права `-rw-r--r--` (644) — как
+   у живого файла сейчас; измениться должны только содержимое и mtime.
 
 2. **Копия** нового файла из ветки `fix/cancel-kills-bg-20261201` в тот же каталог
    (`tweaks/agent-guards-host.js`), затем `ls -l` — владелец снова `dshagent:dshagent`
