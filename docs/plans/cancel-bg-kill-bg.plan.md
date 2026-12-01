@@ -120,4 +120,15 @@ ID / что / зона записи / AC (артефакт/проверка/ож
 | 2026-12-01 17:48 MSK | gate | rev7 blockers=0 GO; старт исполнения: П1 (backend-lead), П2.1+baseline (qa-sr) |
 | 2026-12-01 17:45 MSK | finding | П1: K1 maj (kind-фильтр), K2 min; baseline снят (38 строк) → rev8 |
 | 2026-12-01 17:46 MSK | audit | rev8 заморожена: revision=rev8 sha256=e916da16… (тело без журнала) |
+| 2026-12-01 17:44 MSK | step | qa П2.1+baseline: 15/17 passed, 2 предсуществующих; red-repro с 8928be9 |
+| 2026-12-01 17:46 MSK | finding | П1: K1 maj (kind-фильтр), K2 min; baseline снят (38 строк) → rev8 |
+| 2026-12-01 17:46 MSK | audit | rev8 заморожена: revision=rev8 sha256=e916da16… (тело без журнала) |
 | 2026-12-01 17:47 MSK | gate | rev8 blockers=0 GO; П3 (backend-lead), П2.2 (qa-sr) |
+| 2026-12-01 17:49 MSK | step | П3: tweaks/agent-guards-host.js +170/−2; 20/20 cancel-bg, 10/10 guards |
+| 2026-12-01 17:50 MSK | step | П4 зелёный: 20/20 ×3, 10/10; not_checked: traffic-light, composer-mode, updater |
+| 2026-12-01 17:51 MSK | step | П5: коммиты 604af3a (qa), 27a94a7 (план), d253d4d (фикс+docs); tree clean |
+| 2026-12-01 17:54 MSK | spawn | verifier-субагент П6 (не автор): опровержение «готово» на d253d4d |
+| 2026-12-01 17:56 MSK | finding | verifier: pass, V1 maj (кейс 6 gone не покрыт), V2–V7 min → доработка |
+| 2026-12-01 17:57 MSK | step | V6/V5: backend-lead 9c8f5a0 (1 запись на задачу; права 644 в PR) |
+| 2026-12-01 17:58 MSK | step | V1–V4: qa-sr 267b8b4 (кейсы 21–24: gone, один журнал, обычный конец, agentGuards=false) |
+| 2026-12-01 18:00 MSK | step | повторная приёмка verifier на 267b8b4 (V1–V7) |
