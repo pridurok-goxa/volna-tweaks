@@ -502,15 +502,19 @@ export function collectCancelJobs(jobs, sessionId, info = {}) {
   if (!Array.isArray(list)) return [];
   const out = [];
   for (const job of list) {
-    if (out.length >= CANCEL_BG_MAX_JOBS) {
-      info.truncated = true;
-      break;
-    }
     try {
-      if (job?.owner !== sessionId) continue;
-      if (job.kind !== CANCEL_BG_JOB_KIND) continue;
-      if (!CANCEL_BG_JOB_STATUSES.includes(job.status)) continue;
-      if (typeof job.id !== 'string' || job.id.length === 0) continue;
+      const suitable = job?.owner === sessionId
+        && job.kind === CANCEL_BG_JOB_KIND
+        && CANCEL_BG_JOB_STATUSES.includes(job.status)
+        && typeof job.id === 'string'
+        && job.id.length > 0;
+      if (!suitable) continue;
+      // Потолок считаем по подходящим задачам: признак усечения ставим только
+      // если после 200-й реально отброшена ещё одна наша bash-задача.
+      if (out.length >= CANCEL_BG_MAX_JOBS) {
+        info.truncated = true;
+        break;
+      }
       out.push(job);
     } catch (_error) {
       /* испорченная запись не мешает остальным */

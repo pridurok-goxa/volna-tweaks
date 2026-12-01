@@ -137,7 +137,8 @@ SIGKILL): плагин не ищет pid/pgid и ничего не убивае�
 Журнал — тот же `$DSH_HOME/dsh-tweaks/agent-guards.jsonl`: строка с
 `rule: cancel-bg`, полями `sessionId`, `jobId`, `outcome` (`requested`,
 `already-finished`, `gone` — задача исчезла между перечислением и kill,
-`error` — реестр отказал, `timeout` — не успели за бюджет), `durationMs` и
+`error` — реестр отказал, `timeout` — не успели за бюджет, `cap` — сработал
+потолок 200 задач), `durationMs` и
 `error` для сбоев. Текст команды и argv не пишутся. Проход ограничен
 2000 мс: что не успело — `outcome=timeout`, ход не ждёт. Любая ошибка
 `jobs` — fail-open, ход продолжается.
